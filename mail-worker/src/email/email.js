@@ -12,6 +12,7 @@ import aiService from '../service/ai-service';
 import webhookService from '../service/webhook-service';
 import { notifyMailWs } from '../websocket/notify';
 import { resolveRecipient, rejectsUnknownRecipient } from './recipient';
+import { forwardMessage, matchesGlobalPushRule } from './forward';
 
 export async function email(message, env, ctx) {
 
@@ -23,6 +24,7 @@ export async function email(message, env, ctx) {
 			tgBotStatus,
 			forwardStatus,
 			forwardEmail,
+			forwardRules,
 			webhookStatus,
 			webhookUrl,
 			webhookRetry,
@@ -152,40 +154,25 @@ export async function email(message, env, ctx) {
 		// 有账号才推个人收件箱；无人收件（无 account / userId=0）只推全部邮件。
 		notifyMailWs(env, ctx, emailRow);
 
-		if (ruleType === settingConst.ruleType.RULE) {
-
-			const emails = ruleEmail.split(',');
-
-			if (!emails.includes(message.to)) {
-				return;
-			}
-
-		}
+		const passGlobalPushRule = matchesGlobalPushRule(ruleType, ruleEmail, message.to);
 
 		//转发到TG
-		if (tgBotStatus === settingConst.tgBotStatus.OPEN && tgChatId) {
+		if (passGlobalPushRule && tgBotStatus === settingConst.tgBotStatus.OPEN && tgChatId) {
 			await telegramService.sendEmailToBot({ env }, emailRow)
 		}
 
-		//转发到其他邮箱
-		if (forwardStatus === settingConst.forwardStatus.OPEN && forwardEmail) {
-
-			const emails = forwardEmail.split(',');
-
-			await Promise.all(emails.map(async email => {
-
-				try {
-					await message.forward(email);
-				} catch (e) {
-					console.error(`转发邮箱 ${email} 失败：`, e);
-				}
-
-			}));
-
-		}
+		//转发到其他邮箱：优先走指定邮箱映射规则（不受全局转发规则过滤影响），
+		//仅在未命中映射规则时，若开启全局转发且通过全局转发规则，才兜底走全局 forwardEmail。
+		await forwardMessage(message, {
+			forwardRules,
+			forwardStatus,
+			forwardEmail,
+			plusAddress,
+			allowGlobalFallback: passGlobalPushRule
+		});
 
 		//转发到 Webhook
-		if (webhookStatus === settingConst.webhookStatus.OPEN && webhookUrl) {
+		if (passGlobalPushRule && webhookStatus === settingConst.webhookStatus.OPEN && webhookUrl) {
 			await webhookService.sendEmail({ env }, emailRow, webhookUrl, webhookRetry, webhookSecret);
 		}
 

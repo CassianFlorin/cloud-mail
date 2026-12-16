@@ -21,6 +21,7 @@ export const setting = sqliteTable('setting', {
 	tgBotStatus: integer('tg_bot_status').default(1).notNull(),
 	forwardEmail: text('forward_email').default('').notNull(),
 	forwardStatus: integer('forward_status').default(1).notNull(),
+	forwardRules: text('forward_rules').default('[]').notNull(),
 	ruleEmail: text('rule_email').default('').notNull(),
 	ruleType: integer('rule_type').default(0).notNull(),
 	loginOpacity: integer('login_opacity').default(0.88),

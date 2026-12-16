@@ -10,6 +10,7 @@ import {t} from '../i18n/i18n'
 import verifyRecordService from './verify-record-service';
 import userContext from '../security/user-context';
 import domainUtils from '../utils/domain-uitls';
+import { normalizeForwardRules, parseForwardRules } from '../email/forward';
 
 const settingService = {
 
@@ -17,6 +18,7 @@ const settingService = {
 		const settingRow = await orm(c).select().from(setting).get();
 		settingRow.resendTokens = JSON.parse(settingRow.resendTokens);
 		settingRow.sendflareTokens = JSON.parse(settingRow.sendflareTokens || '{}');
+		settingRow.forwardRules = parseForwardRules(settingRow.forwardRules);
 		settingRow.r2Domain = '';
 		c.set('setting', settingRow);
 		await c.env.kv.put(KvConst.SETTING, JSON.stringify(settingRow));
@@ -38,6 +40,7 @@ const settingService = {
 		setting.sendflareTokens ||= {};
 		setting.sendProvider ||= '';
 		setting.plusAddress ??= 0;
+		setting.forwardRules = parseForwardRules(setting.forwardRules);
 
 		let domainList = c.env.domain;
 
@@ -163,6 +166,21 @@ const settingService = {
 
 		if (params.autoRefresh !== undefined) {
 			params.autoRefresh = Number(params.autoRefresh) === 1 ? 1 : 2;
+		}
+
+		if (params.forwardRules !== undefined) {
+			try {
+				const normalized = normalizeForwardRules(params.forwardRules, { strict: true });
+				params.forwardRules = JSON.stringify(normalized);
+			} catch (error) {
+				if (error.code === 'DUPLICATE_FORWARD_SOURCE') {
+					throw new BizError(t('duplicateForwardSource'));
+				}
+				if (error.code === 'FORWARD_SELF_LOOP') {
+					throw new BizError(t('forwardSelfLoop'));
+				}
+				throw new BizError(t('invalidForwardRules'));
+			}
 		}
 
 		await orm(c).update(setting).set({ ...params }).returning().get();

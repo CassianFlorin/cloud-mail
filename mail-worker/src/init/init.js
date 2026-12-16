@@ -38,8 +38,18 @@ const dbInit = {
 		await this.sendflareDB(c);
 		await this.receiveRuleDB(c);
 		await this.catchAllDB(c);
+		await this.forwardRulesDB(c);
 		await settingService.refresh(c);
 		return c.text('success');
+	},
+
+	// 分支自有迁移：按收件邮箱配置的定向转发规则，JSON 数组，默认空数组。
+	async forwardRulesDB(c) {
+		try {
+			await c.env.db.prepare(`ALTER TABLE setting ADD COLUMN forward_rules TEXT NOT NULL DEFAULT '[]';`).run();
+		} catch (e) {
+			console.warn(`跳过字段：${e.message}`);
+		}
 	},
 
 	// 分支自有迁移：哪些域名不用先建邮箱就能收信，逗号分隔，默认没有。

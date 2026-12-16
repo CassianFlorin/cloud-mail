@@ -315,6 +315,20 @@
                 </div>
               </div>
               <div class="setting-item">
+                <div>
+                  <span>{{ $t('forwardRouteTitle') }}</span>
+                  <el-tooltip effect="dark" :content="$t('forwardRouteDesc')">
+                    <Icon class="warning" icon="fe:warning" width="18" height="18"/>
+                  </el-tooltip>
+                </div>
+                <div class="forward">
+                  <span>{{ enabledForwardRuleCount > 0 ? $t('forwardRouteActiveCount', { count: enabledForwardRuleCount }) : $t('disabled') }}</span>
+                  <el-button class="opt-button" size="small" type="primary" @click="openForwardRouteSetting">
+                    <Icon icon="fluent:settings-48-regular" width="18" height="18"/>
+                  </el-button>
+                </div>
+              </div>
+              <div class="setting-item">
                 <div><span>{{ $t('webhook') }}</span></div>
                 <div class="forward">
                   <span>{{ setting.webhookStatus === 0 ? $t('enabled') : $t('disabled') }}</span>
@@ -710,6 +724,56 @@
         </template>
       </el-dialog>
       <el-dialog
+          v-model="forwardRouteShow"
+          class="forward-dialog forward-route-dialog"
+      >
+        <template #header>
+          <div class="forward-head">
+            <span class="forward-set-title">{{ $t('forwardRouteTitle') }}</span>
+            <el-tooltip effect="dark" :content="$t('forwardRouteDesc')">
+              <Icon class="warning" icon="fe:warning" width="18" height="18"/>
+            </el-tooltip>
+          </div>
+        </template>
+        <div class="forward-route-body">
+          <div v-if="forwardRoutes.length === 0" class="forward-route-empty">
+            {{ $t('forwardRouteEmpty') }}
+          </div>
+          <div v-else class="forward-route-list">
+            <div v-for="(rule, index) in forwardRoutes" :key="rule.id" class="forward-route-item">
+              <div class="forward-route-inputs">
+                <el-input
+                    v-model="rule.source"
+                    :placeholder="$t('forwardRouteSourcePlaceholder')"
+                    clearable
+                />
+                <Icon class="forward-route-arrow" icon="mingcute:arrow-right-line" width="18" height="18"/>
+                <el-input-tag
+                    tag-type="warning"
+                    v-model="rule.targets"
+                    :placeholder="$t('forwardRouteTargetsPlaceholder')"
+                    @add-tag="val => forwardRouteTargetAddTag(rule, val)"
+                />
+              </div>
+              <div class="forward-route-actions">
+                <el-switch v-model="rule.enabled" size="small"/>
+                <el-button type="danger" link @click="removeForwardRoute(index)">
+                  <Icon icon="material-symbols:delete-outline-rounded" width="18" height="18"/>
+                </el-button>
+              </div>
+            </div>
+          </div>
+        </div>
+        <template #footer>
+          <div class="dialog-footer">
+            <el-button @click="addForwardRoute">{{ $t('addForwardRoute') }}</el-button>
+            <el-button :loading="settingLoading" type="primary" @click="forwardRouteSave">
+              {{ $t('save') }}
+            </el-button>
+          </div>
+        </template>
+      </el-dialog>
+      <el-dialog
           v-model="webhookShow"
           class="forward-dialog"
           @closed="webhookFormatShow = false"
@@ -1016,6 +1080,7 @@ const turnstileShow = ref(false)
 const tgSettingShow = ref(false)
 const noticePopupShow = ref(false)
 const thirdEmailShow = ref(false)
+const forwardRouteShow = ref(false)
 const webhookShow = ref(false)
 const forwardRulesShow = ref(false)
 const emailPrefixShow = ref(false)
@@ -1106,6 +1171,12 @@ const tgBotStatus = ref(0)
 const tgBotToken = ref('')
 const forwardEmail = ref([])
 const forwardStatus = ref(0)
+const forwardRoutes = ref([])
+let forwardRouteUid = 0
+const enabledForwardRuleCount = computed(() => {
+  const rules = Array.isArray(setting.value.forwardRules) ? setting.value.forwardRules : []
+  return rules.filter(item => item?.enabled !== false && item.source && Array.isArray(item.targets) && item.targets.length > 0).length
+})
 const webhookUrl = ref('')
 const webhookStatus = ref(1)
 const webhookRetry = ref(0)
@@ -1311,6 +1382,128 @@ function openThirdEmailSetting() {
     forwardEmail.value.push(...list)
   }
   thirdEmailShow.value = true
+}
+
+function openForwardRouteSetting() {
+  const rules = Array.isArray(setting.value.forwardRules) ? setting.value.forwardRules : []
+  forwardRoutes.value = rules.map(item => ({
+    id: ++forwardRouteUid,
+    source: item.source || '',
+    targets: Array.isArray(item.targets) ? [...item.targets] : [],
+    enabled: item.enabled !== false
+  }))
+  forwardRouteShow.value = true
+}
+
+function addForwardRoute() {
+  forwardRoutes.value.push({
+    id: ++forwardRouteUid,
+    source: '',
+    targets: [],
+    enabled: true
+  })
+}
+
+function removeForwardRoute(index) {
+  forwardRoutes.value.splice(index, 1)
+}
+
+function forwardRouteTargetAddTag(rule, val) {
+  const emails = Array.from(new Set(
+      String(val || '').split(/[,，\s]+/).map(item => item.trim().toLowerCase()).filter(Boolean)
+  ))
+
+  rule.targets.splice(rule.targets.length - 1, 1)
+
+  let hasInvalid = false
+  emails.forEach(email => {
+    if (isEmail(email)) {
+      if (!rule.targets.includes(email)) {
+        rule.targets.push(email)
+      }
+    } else {
+      hasInvalid = true
+    }
+  })
+
+  if (hasInvalid) {
+    ElMessage({
+      message: t('forwardRouteInvalidTarget'),
+      type: 'warning',
+      plain: true
+    })
+  }
+}
+
+function forwardRouteSave() {
+  const payload = []
+  const seenSources = new Set()
+
+  for (const row of forwardRoutes.value) {
+    const source = String(row.source || '').trim().toLowerCase()
+    const rawTargets = Array.isArray(row.targets) ? row.targets : []
+    const targets = Array.from(new Set(
+        rawTargets.map(item => String(item || '').trim().toLowerCase()).filter(Boolean)
+    ))
+
+    if (!source && targets.length === 0) {
+      continue
+    }
+
+    if (!isEmail(source)) {
+      ElMessage({
+        message: t('forwardRouteInvalidSource'),
+        type: 'warning',
+        plain: true
+      })
+      return
+    }
+
+    if (seenSources.has(source)) {
+      ElMessage({
+        message: t('forwardRouteDuplicateSource', { source }),
+        type: 'warning',
+        plain: true
+      })
+      return
+    }
+
+    if (targets.length === 0) {
+      ElMessage({
+        message: t('forwardRouteEmptyTargets', { source }),
+        type: 'warning',
+        plain: true
+      })
+      return
+    }
+
+    if (targets.some(target => !isEmail(target))) {
+      ElMessage({
+        message: t('forwardRouteInvalidTarget'),
+        type: 'warning',
+        plain: true
+      })
+      return
+    }
+
+    if (targets.includes(source)) {
+      ElMessage({
+        message: t('forwardRouteSelfLoop', { source }),
+        type: 'warning',
+        plain: true
+      })
+      return
+    }
+
+    seenSources.add(source)
+    payload.push({
+      source,
+      targets,
+      enabled: row.enabled !== false
+    })
+  }
+
+  editSetting({ forwardRules: payload })
 }
 
 function openWebhookSetting() {
@@ -1775,6 +1968,7 @@ function editSetting(settingForm, refreshStatus = true) {
     turnstileShow.value = false
     tgSettingShow.value = false
     thirdEmailShow.value = false
+    forwardRouteShow.value = false
     webhookShow.value = false
     forwardRulesShow.value = false
     addVerifyCountShow.value = false
@@ -2162,6 +2356,86 @@ function editSetting(settingForm, refreshStatus = true) {
     width: calc(100% - 40px) !important;
     margin-right: 20px !important;
     margin-left: 20px !important;
+  }
+}
+
+:deep(.forward-route-dialog.el-dialog) {
+  width: 680px !important;
+  @media (max-width: 720px) {
+    width: calc(100% - 40px) !important;
+    margin-right: 20px !important;
+    margin-left: 20px !important;
+  }
+}
+
+.forward-route-body {
+  display: flex;
+  flex-direction: column;
+}
+
+.forward-route-empty {
+  padding: 20px 12px;
+  text-align: center;
+  font-size: 13px;
+  color: var(--el-text-color-secondary);
+  border: 1px dashed var(--el-border-color);
+  border-radius: 6px;
+}
+
+.forward-route-list {
+  max-height: 400px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.forward-route-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px;
+  border: 1px solid var(--el-border-color);
+  border-radius: 6px;
+  background: var(--el-fill-color-blank);
+
+  @media (max-width: 600px) {
+    flex-direction: column;
+    align-items: stretch;
+  }
+}
+
+.forward-route-inputs {
+  flex: 1;
+  min-width: 0;
+  display: grid;
+  grid-template-columns: minmax(180px, 1fr) auto minmax(220px, 1.4fr);
+  align-items: center;
+  gap: 8px;
+
+  @media (max-width: 600px) {
+    grid-template-columns: 1fr;
+  }
+}
+
+.forward-route-arrow {
+  color: var(--el-text-color-secondary);
+  justify-self: center;
+
+  @media (max-width: 600px) {
+    transform: rotate(90deg);
+  }
+}
+
+.forward-route-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+
+  @media (max-width: 600px) {
+    justify-content: flex-end;
   }
 }
 
