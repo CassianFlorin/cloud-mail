@@ -798,11 +798,16 @@ const emailService = {
 			text: params.text,
 			html: params.html
 		};
+		const headers = {};
 		if (params.sendType === 'reply' && params.messageId) {
-			sendForm.headers = {
-				'in-reply-to': params.messageId,
-				'references': params.messageId
-			};
+			headers['in-reply-to'] = params.messageId;
+			headers['references'] = params.messageId;
+		}
+		if (params.replyTo) {
+			headers['reply-to'] = params.replyTo;
+		}
+		if (Object.keys(headers).length > 0) {
+			sendForm.headers = headers;
 		}
 		return resend.batch.send(params.receiveEmail.map(address => ({
 			...sendForm,
@@ -840,11 +845,16 @@ const emailService = {
 			sendForm.attachments = attachments;
 		}
 
+		const headers = {};
 		if (params.sendType === 'reply' && params.messageId) {
-			sendForm.headers = {
-				'in-reply-to': params.messageId,
-				'references': params.messageId
-			};
+			headers['in-reply-to'] = params.messageId;
+			headers['references'] = params.messageId;
+		}
+		if (params.replyTo) {
+			headers['reply-to'] = params.replyTo;
+		}
+		if (Object.keys(headers).length > 0) {
+			sendForm.headers = headers;
 		}
 
 		const result = await c.env.email.send(sendForm);
@@ -881,6 +891,10 @@ const emailService = {
 				'in-reply-to': params.messageId,
 				'references': params.messageId
 			};
+		}
+
+		if (params.replyTo) {
+			sendForm.replyTo = params.replyTo;
 		}
 
 		return await resend.emails.send(sendForm);
@@ -1159,6 +1173,53 @@ const emailService = {
 
 		}
 
+	},
+
+	async forwardBySendApi(c, { fromEmail, displayName, replyTo, targetEmail, subject, text, html, attachments = [], setting }) {
+		const domain = emailUtils.getDomain(fromEmail);
+		const resendToken = setting.resendTokens?.[domain];
+		const sendflareToken = setting.sendflareTokens?.[domain];
+		const provider = this.resolveSendProvider(c, setting.sendProvider, resendToken, sendflareToken)
+			|| this.resolveSendProvider(c, '', resendToken, sendflareToken);
+
+		if (!provider) {
+			throw new Error(`未找到域名 ${domain} 可用的发信渠道`);
+		}
+
+		const normalizedAttachments = (attachments || [])
+			.filter(att => att?.content)
+			.map(att => ({
+				...att,
+				filename: att.filename || 'attachment'
+			}));
+
+		const sendParams = {
+			name: displayName,
+			accountEmail: fromEmail,
+			receiveEmail: [targetEmail],
+			ccEmail: [],
+			bccEmail: [],
+			subject: subject || '(No Subject)',
+			text: text || '',
+			html: html || '',
+			attachments: normalizedAttachments,
+			replyTo: replyTo || ''
+		};
+
+		if (provider === 'cloudflare') {
+			await this.sendByCloudflareEmail(c, sendParams);
+			return;
+		}
+
+		if (provider === 'resend') {
+			const result = await this.sendByResend(resendToken, sendParams);
+			if (result?.error) {
+				throw new Error(result.error.message || JSON.stringify(result.error));
+			}
+			return;
+		}
+
+		await sendflareService.send(sendflareToken, sendParams);
 	},
 
 	imgReplace(content, cidAttList, r2domain) {

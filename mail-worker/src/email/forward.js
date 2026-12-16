@@ -3,6 +3,15 @@ import verifyUtils from '../utils/verify-utils.js';
 const OPEN = 0;
 const CLOSE = 1;
 const RULE_TYPE_RULE = 1;
+const VALID_CHANNELS = new Set(['cloudflare', 'api']);
+
+export function sanitizeDisplayName(name, fallback = '') {
+	const clean = (val) => String(val ?? '')
+		.replace(/[\r\n<>@"\\,;:]/g, ' ')
+		.replace(/\s+/g, ' ')
+		.trim();
+	return clean(name) || clean(fallback) || 'Mail';
+}
 
 function createRuleError(code, message) {
 	const error = new Error(message || code);
@@ -116,10 +125,21 @@ export function normalizeForwardRules(raw, { strict = false } = {}) {
 			continue;
 		}
 
+		const rawChannel = item.channel;
+		let channel = 'cloudflare';
+		if (rawChannel !== undefined && rawChannel !== null && rawChannel !== '') {
+			channel = String(rawChannel).trim().toLowerCase();
+			if (!VALID_CHANNELS.has(channel)) {
+				if (strict) throw createRuleError('INVALID_FORWARD_RULES', `Invalid forward channel: ${rawChannel}`);
+				channel = 'cloudflare';
+			}
+		}
+
 		seenSources.add(source);
 		normalized.push({
 			source,
 			targets,
+			channel,
 			enabled: item.enabled !== false
 		});
 	}
@@ -167,7 +187,7 @@ export function resolveForwardTargets({
 }) {
 	const recipient = normalizeEmail(to);
 	if (!recipient) {
-		return { mode: 'none', targets: [] };
+		return { mode: 'none', channel: 'none', targets: [] };
 	}
 
 	const activeRules = parseForwardRules(forwardRules).filter(r => r.enabled && r.targets.length > 0);
@@ -176,6 +196,7 @@ export function resolveForwardTargets({
 	if (exactMatches.length > 0) {
 		return {
 			mode: 'rule',
+			channel: exactMatches[0].channel || 'cloudflare',
 			targets: collectRuleTargets(exactMatches, [recipient])
 		};
 	}
@@ -187,6 +208,7 @@ export function resolveForwardTargets({
 			if (baseMatches.length > 0) {
 				return {
 					mode: 'rule',
+					channel: baseMatches[0].channel || 'cloudflare',
 					targets: collectRuleTargets(baseMatches, [recipient, base])
 				};
 			}
@@ -196,24 +218,40 @@ export function resolveForwardTargets({
 	if (allowGlobalFallback && Number(forwardStatus) === OPEN && forwardEmail) {
 		const targets = parseTargets(forwardEmail).filter(t => t !== recipient);
 		if (targets.length > 0) {
-			return { mode: 'global', targets };
+			return { mode: 'global', channel: 'cloudflare', targets };
 		}
 	}
 
-	return { mode: 'none', targets: [] };
+	return { mode: 'none', channel: 'none', targets: [] };
 }
 
 export async function forwardMessage(message, options) {
-	const { mode, targets } = resolveForwardTargets({
+	const { mode, channel, targets } = resolveForwardTargets({
 		...options,
 		to: message.to
 	});
 
 	if (targets.length === 0) {
-		return { mode, targets: [], failed: [] };
+		return { mode, channel, targets: [], failed: [] };
 	}
 
 	const failed = [];
+	if (channel === 'api') {
+		if (typeof options.sendViaApi !== 'function') {
+			console.error('通过发信 API 转发失败：未提供 sendViaApi 实现');
+			return { mode, channel, targets, failed: [...targets] };
+		}
+		await Promise.all(targets.map(async (target) => {
+			try {
+				await options.sendViaApi(target);
+			} catch (e) {
+				console.error(`通过发信 API 转发邮箱 ${target} 失败：`, e);
+				failed.push(target);
+			}
+		}));
+		return { mode, channel, targets, failed };
+	}
+
 	await Promise.all(targets.map(async (target) => {
 		try {
 			await message.forward(target);
@@ -223,5 +261,5 @@ export async function forwardMessage(message, options) {
 		}
 	}));
 
-	return { mode, targets, failed };
+	return { mode, channel, targets, failed };
 }

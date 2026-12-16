@@ -34,11 +34,16 @@ const sendflareService = {
 			body: params.html || params.text || ''
 		};
 
+		const headers = {};
 		if (params.sendType === 'reply' && params.messageId) {
-			form.header = {
-				'In-Reply-To': params.messageId,
-				'References': params.messageId
-			};
+			headers['In-Reply-To'] = params.messageId;
+			headers['References'] = params.messageId;
+		}
+		if (params.replyTo) {
+			headers['Reply-To'] = params.replyTo;
+		}
+		if (Object.keys(headers).length > 0) {
+			form.header = headers;
 		}
 
 		const attachments = [];

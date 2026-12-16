@@ -5,7 +5,8 @@ import {
 	matchesGlobalPushRule,
 	normalizeForwardRules,
 	parseForwardRules,
-	resolveForwardTargets
+	resolveForwardTargets,
+	sanitizeDisplayName
 } from '../src/email/forward.js';
 
 const OPEN = 0;
@@ -27,7 +28,7 @@ test('routes distinct source mailboxes to different targets, case-insensitively'
 			forwardEmail: 'fallback@example.com',
 			plusAddress: OPEN
 		}),
-		{ mode: 'rule', targets: ['flowercard591@gmail.com'] }
+		{ mode: 'rule', channel: 'cloudflare', targets: ['flowercard591@gmail.com'] }
 	);
 
 	assert.deepEqual(
@@ -38,7 +39,7 @@ test('routes distinct source mailboxes to different targets, case-insensitively'
 			forwardEmail: 'fallback@example.com',
 			plusAddress: OPEN
 		}),
-		{ mode: 'rule', targets: ['strangeralways@foxmail.com'] }
+		{ mode: 'rule', channel: 'cloudflare', targets: ['strangeralways@foxmail.com'] }
 	);
 });
 
@@ -58,6 +59,7 @@ test('supports one-to-many rule targets and deduplicates', () => {
 	});
 	assert.deepEqual(result, {
 		mode: 'rule',
+		channel: 'cloudflare',
 		targets: ['flowercard591@gmail.com', 'backup@example.com']
 	});
 });
@@ -70,7 +72,7 @@ test('global forwarding OFF: matched rules forward, unmatched do not', () => {
 		forwardEmail: 'fallback@example.com',
 		plusAddress: OPEN
 	});
-	assert.deepEqual(unmatched, { mode: 'none', targets: [] });
+	assert.deepEqual(unmatched, { mode: 'none', channel: 'none', targets: [] });
 });
 
 test('global forwarding ON: acts as fallback only when no enabled rule matches', () => {
@@ -81,7 +83,7 @@ test('global forwarding ON: acts as fallback only when no enabled rule matches',
 		forwardEmail: 'fallback1@example.com,fallback2@example.com',
 		plusAddress: OPEN
 	});
-	assert.deepEqual(matched, { mode: 'rule', targets: ['flowercard591@gmail.com'] });
+	assert.deepEqual(matched, { mode: 'rule', channel: 'cloudflare', targets: ['flowercard591@gmail.com'] });
 
 	const unmatched = resolveForwardTargets({
 		to: 'c@florin-studio.com',
@@ -92,6 +94,7 @@ test('global forwarding ON: acts as fallback only when no enabled rule matches',
 	});
 	assert.deepEqual(unmatched, {
 		mode: 'global',
+		channel: 'cloudflare',
 		targets: ['fallback1@example.com', 'fallback2@example.com']
 	});
 });
@@ -164,7 +167,7 @@ test('disabled rule is treated as unmatched and falls back to global only if glo
 			forwardEmail: 'fallback@example.com',
 			plusAddress: OPEN
 		}),
-		{ mode: 'global', targets: ['fallback@example.com'] }
+		{ mode: 'global', channel: 'cloudflare', targets: ['fallback@example.com'] }
 	);
 
 	assert.deepEqual(
@@ -175,7 +178,7 @@ test('disabled rule is treated as unmatched and falls back to global only if glo
 			forwardEmail: 'fallback@example.com',
 			plusAddress: OPEN
 		}),
-		{ mode: 'none', targets: [] }
+		{ mode: 'none', channel: 'none', targets: [] }
 	);
 });
 
@@ -193,7 +196,7 @@ test('plus addressing matches base rule when enabled, and exact rule takes prior
 			forwardEmail: 'fallback@example.com',
 			plusAddress: OPEN
 		}),
-		{ mode: 'rule', targets: ['base@gmail.com'] }
+		{ mode: 'rule', channel: 'cloudflare', targets: ['base@gmail.com'] }
 	);
 
 	assert.deepEqual(
@@ -204,7 +207,7 @@ test('plus addressing matches base rule when enabled, and exact rule takes prior
 			forwardEmail: 'fallback@example.com',
 			plusAddress: OPEN
 		}),
-		{ mode: 'rule', targets: ['vip@gmail.com'] }
+		{ mode: 'rule', channel: 'cloudflare', targets: ['vip@gmail.com'] }
 	);
 
 	assert.deepEqual(
@@ -215,7 +218,7 @@ test('plus addressing matches base rule when enabled, and exact rule takes prior
 			forwardEmail: 'fallback@example.com',
 			plusAddress: CLOSE
 		}),
-		{ mode: 'global', targets: ['fallback@example.com'] }
+		{ mode: 'global', channel: 'cloudflare', targets: ['fallback@example.com'] }
 	);
 });
 
@@ -234,7 +237,7 @@ test('global push whitelist gates fallback only, not designated rules', () => {
 			plusAddress: OPEN,
 			allowGlobalFallback: passA
 		}),
-		{ mode: 'rule', targets: ['flowercard591@gmail.com'] }
+		{ mode: 'rule', channel: 'cloudflare', targets: ['flowercard591@gmail.com'] }
 	);
 
 	const passC = matchesGlobalPushRule(RULE_TYPE_RULE, 'other@florin-studio.com', 'c@florin-studio.com');
@@ -247,7 +250,7 @@ test('global push whitelist gates fallback only, not designated rules', () => {
 			plusAddress: OPEN,
 			allowGlobalFallback: passC
 		}),
-		{ mode: 'none', targets: [] }
+		{ mode: 'none', channel: 'none', targets: [] }
 	);
 });
 
@@ -259,8 +262,23 @@ test('normalizeForwardRules strict mode validates, normalizes, and rejects dupli
 		{ strict: true }
 	);
 	assert.deepEqual(normalized, [
-		{ source: 'a@florin-studio.com', targets: ['target@gmail.com'], enabled: true }
+		{ source: 'a@florin-studio.com', targets: ['target@gmail.com'], channel: 'cloudflare', enabled: true }
 	]);
+
+	assert.deepEqual(
+		normalizeForwardRules([{ source: 'a@florin-studio.com', targets: ['b@gmail.com'], channel: 'API' }], { strict: true }),
+		[{ source: 'a@florin-studio.com', targets: ['b@gmail.com'], channel: 'api', enabled: true }]
+	);
+
+	assert.throws(
+		() => normalizeForwardRules([{ source: 'a@florin-studio.com', targets: ['b@gmail.com'], channel: 'smtp' }], { strict: true }),
+		err => err.code === 'INVALID_FORWARD_RULES'
+	);
+
+	assert.deepEqual(
+		parseForwardRules([{ source: 'a@florin-studio.com', targets: ['b@gmail.com'], channel: 'smtp' }]),
+		[{ source: 'a@florin-studio.com', targets: ['b@gmail.com'], channel: 'cloudflare', enabled: true }]
+	);
 
 	assert.throws(
 		() => normalizeForwardRules('not-json', { strict: true }),
@@ -299,4 +317,54 @@ test('parseForwardRules safely handles missing or malformed inputs', () => {
 	assert.deepEqual(parseForwardRules(''), []);
 	assert.deepEqual(parseForwardRules('bad-json'), []);
 	assert.deepEqual(parseForwardRules({}), []);
+});
+
+test('api channel routes via sendViaApi without calling message.forward and never falls back to global on failure', async () => {
+	const cfForwarded = [];
+	const apiSent = [];
+	const message = {
+		to: 'friend@florin-studio.com',
+		async forward(target) {
+			cfForwarded.push(target);
+		}
+	};
+
+	const originalError = console.error;
+	console.error = () => {};
+	try {
+		const res = await forwardMessage(message, {
+			forwardRules: [
+				{
+					source: 'friend@florin-studio.com',
+					targets: ['bad@gmail.com', 'guoqishan526@gmail.com'],
+					channel: 'api',
+					enabled: true
+				}
+			],
+			forwardStatus: OPEN,
+			forwardEmail: 'fallback@example.com',
+			plusAddress: OPEN,
+			sendViaApi: async (target) => {
+				apiSent.push(target);
+				if (target === 'bad@gmail.com') {
+					throw new Error('Sendflare error');
+				}
+			}
+		});
+
+		assert.deepEqual(cfForwarded, []);
+		assert.deepEqual(apiSent.sort(), ['bad@gmail.com', 'guoqishan526@gmail.com']);
+		assert.equal(res.mode, 'rule');
+		assert.equal(res.channel, 'api');
+		assert.deepEqual(res.failed, ['bad@gmail.com']);
+	} finally {
+		console.error = originalError;
+	}
+});
+
+test('sanitizeDisplayName strips RFC 5322 unsafe characters and falls back cleanly', () => {
+	assert.equal(sanitizeDisplayName('GitHub <noreply@github.com>', 'noreply'), 'GitHub noreply github.com');
+	assert.equal(sanitizeDisplayName('Alice "Bob", Co; <a@b.com>\r\n', 'fallback'), 'Alice Bob Co a b.com');
+	assert.equal(sanitizeDisplayName('<>@"', 'user@example.com'), 'user example.com');
+	assert.equal(sanitizeDisplayName('', ''), 'Mail');
 });

@@ -12,7 +12,7 @@ import aiService from '../service/ai-service';
 import webhookService from '../service/webhook-service';
 import { notifyMailWs } from '../websocket/notify';
 import { resolveRecipient, rejectsUnknownRecipient } from './recipient';
-import { forwardMessage, matchesGlobalPushRule } from './forward';
+import { forwardMessage, getBaseEmail, matchesGlobalPushRule, normalizeEmail, sanitizeDisplayName } from './forward';
 
 export async function email(message, env, ctx) {
 
@@ -25,6 +25,9 @@ export async function email(message, env, ctx) {
 			forwardStatus,
 			forwardEmail,
 			forwardRules,
+			sendProvider,
+			resendTokens,
+			sendflareTokens,
 			webhookStatus,
 			webhookUrl,
 			webhookRetry,
@@ -161,6 +164,9 @@ export async function email(message, env, ctx) {
 			await telegramService.sendEmailToBot({ env }, emailRow)
 		}
 
+		const apiFromEmail = (plusAddress !== settingConst.plusAddress.CLOSE ? getBaseEmail(message.to) : '') || normalizeEmail(message.to);
+		const apiDisplayName = sanitizeDisplayName(email.from?.name, emailUtils.getName(fromAddress) || emailUtils.getName(apiFromEmail));
+
 		//转发到其他邮箱：优先走指定邮箱映射规则（不受全局转发规则过滤影响），
 		//仅在未命中映射规则时，若开启全局转发且通过全局转发规则，才兜底走全局 forwardEmail。
 		await forwardMessage(message, {
@@ -168,7 +174,20 @@ export async function email(message, env, ctx) {
 			forwardStatus,
 			forwardEmail,
 			plusAddress,
-			allowGlobalFallback: passGlobalPushRule
+			allowGlobalFallback: passGlobalPushRule,
+			sendViaApi: async (targetEmail) => {
+				await emailService.forwardBySendApi({ env }, {
+					fromEmail: apiFromEmail,
+					displayName: apiDisplayName,
+					replyTo: fromAddress,
+					targetEmail,
+					subject: email.subject,
+					text: email.text,
+					html: email.html,
+					attachments: email.attachments,
+					setting: { sendProvider, resendTokens, sendflareTokens }
+				});
+			}
 		});
 
 		//转发到 Webhook

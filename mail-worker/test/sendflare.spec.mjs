@@ -52,6 +52,14 @@ test('reply sets threading headers and inline attachments keep content id', asyn
 	]);
 });
 
+test('replyTo sets Reply-To header for API forwarding', async () => {
+	const calls = mockFetch({ code: 0, data: { emailId: 'id-3' } });
+	await service.send('tok', {
+		...base, receiveEmail: ['friend@gmail.com'], replyTo: 'sender@example.org'
+	});
+	assert.deepEqual(calls[0].body.header, { 'Reply-To': 'sender@example.org' });
+});
+
 test('batch send passes recipients as an array and returns ids', async () => {
 	const calls = mockFetch({ code: 0, data: ['i1', 'i2'] });
 	const ids = await service.batchSend('tok', { ...base, receiveEmail: ['a@x.com', 'b@x.com'] });

@@ -754,6 +754,10 @@
                     :placeholder="$t('forwardRouteTargetsPlaceholder')"
                     @add-tag="val => forwardRouteTargetAddTag(rule, val)"
                 />
+                <el-select v-model="rule.channel" class="forward-route-channel">
+                  <el-option value="cloudflare" :label="$t('forwardChannelCloudflare')"/>
+                  <el-option value="api" :label="$t('forwardChannelApi')"/>
+                </el-select>
               </div>
               <div class="forward-route-actions">
                 <el-switch v-model="rule.enabled" size="small"/>
@@ -1390,6 +1394,7 @@ function openForwardRouteSetting() {
     id: ++forwardRouteUid,
     source: item.source || '',
     targets: Array.isArray(item.targets) ? [...item.targets] : [],
+    channel: item.channel === 'api' ? 'api' : 'cloudflare',
     enabled: item.enabled !== false
   }))
   forwardRouteShow.value = true
@@ -1400,6 +1405,7 @@ function addForwardRoute() {
     id: ++forwardRouteUid,
     source: '',
     targets: [],
+    channel: 'cloudflare',
     enabled: true
   })
 }
@@ -1499,6 +1505,7 @@ function forwardRouteSave() {
     payload.push({
       source,
       targets,
+      channel: row.channel === 'api' ? 'api' : 'cloudflare',
       enabled: row.enabled !== false
     })
   }
@@ -2360,8 +2367,8 @@ function editSetting(settingForm, refreshStatus = true) {
 }
 
 :deep(.forward-route-dialog.el-dialog) {
-  width: 680px !important;
-  @media (max-width: 720px) {
+  width: 760px !important;
+  @media (max-width: 800px) {
     width: calc(100% - 40px) !important;
     margin-right: 20px !important;
     margin-left: 20px !important;
@@ -2400,7 +2407,7 @@ function editSetting(settingForm, refreshStatus = true) {
   border-radius: 6px;
   background: var(--el-fill-color-blank);
 
-  @media (max-width: 600px) {
+  @media (max-width: 680px) {
     flex-direction: column;
     align-items: stretch;
   }
@@ -2410,12 +2417,20 @@ function editSetting(settingForm, refreshStatus = true) {
   flex: 1;
   min-width: 0;
   display: grid;
-  grid-template-columns: minmax(180px, 1fr) auto minmax(220px, 1.4fr);
+  grid-template-columns: minmax(160px, 1fr) auto minmax(190px, 1.3fr) 128px;
   align-items: center;
   gap: 8px;
 
-  @media (max-width: 600px) {
+  @media (max-width: 680px) {
     grid-template-columns: 1fr;
+  }
+}
+
+.forward-route-channel {
+  width: 128px;
+
+  @media (max-width: 680px) {
+    width: 100%;
   }
 }
 
@@ -2423,7 +2438,7 @@ function editSetting(settingForm, refreshStatus = true) {
   color: var(--el-text-color-secondary);
   justify-self: center;
 
-  @media (max-width: 600px) {
+  @media (max-width: 680px) {
     transform: rotate(90deg);
   }
 }
@@ -2434,7 +2449,7 @@ function editSetting(settingForm, refreshStatus = true) {
   gap: 8px;
   flex-shrink: 0;
 
-  @media (max-width: 600px) {
+  @media (max-width: 680px) {
     justify-content: flex-end;
   }
 }
